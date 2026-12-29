@@ -4,7 +4,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 
-from .router import send_with_fallback
+from .router import BREAKERS, send_with_fallback
 
 
 @asynccontextmanager
@@ -39,10 +39,21 @@ async def chat(request: Request):
 
     if body.get("stream") and upstream.status_code == 200:
         async def relay():
+            breaker = BREAKERS[name]
+            tail = b""  # last few bytes, to check the stream really finished
             try:
                 async for chunk in upstream.aiter_bytes():
+                    tail = (tail + chunk)[-64:]
                     yield chunk
+                if b"[DONE]" not in tail:
+                    raise httpx.RemoteProtocolError("stream ended early")
+                breaker.success()
+            except httpx.RequestError:
+                breaker.failure()
+                # Too late to switch providers, so tell the client clearly.
+                yield b'\n\ndata: {"error": {"message": "provider stream interrupted"}}\n\n'
             finally:
+                breaker.probing = False  # also covers a client that disconnects
                 await upstream.aclose()
 
         return StreamingResponse(relay(), media_type=media_type, headers=headers)

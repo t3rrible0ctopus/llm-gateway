@@ -49,7 +49,9 @@ async def send_with_fallback(client: httpx.AsyncClient, body: dict):
             raise
 
         if not should_fall_back(res.status_code):
-            breaker.success()
+            # A 200 stream isn't a success yet; main.py reports how it ends.
+            if not (body.get("stream") and res.status_code == 200):
+                breaker.success()
             return name, res
         log.warning("%s returned %s", name, res.status_code)
         breaker.failure()
