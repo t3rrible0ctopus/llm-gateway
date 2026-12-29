@@ -1,0 +1,50 @@
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
+
+from .router import send_with_fallback
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # One shared client, so connections are reused across requests.
+    # read=120 is the longest silent gap allowed, not a cap on the whole answer.
+    timeout = httpx.Timeout(connect=3, read=120, write=10, pool=5)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        app.state.client = client
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.post("/v1/chat/completions")
+async def chat(request: Request):
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "body must be JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "body must be a JSON object")
+
+    result = await send_with_fallback(request.app.state.client, body)
+    if result is None:
+        raise HTTPException(502, "no provider available")
+
+    name, upstream = result
+    media_type = upstream.headers.get("content-type", "application/json")
+    headers = {"x-provider": name}  # shows who answered
+
+    if body.get("stream") and upstream.status_code == 200:
+        async def relay():
+            try:
+                async for chunk in upstream.aiter_bytes():
+                    yield chunk
+            finally:
+                await upstream.aclose()
+
+        return StreamingResponse(relay(), media_type=media_type, headers=headers)
+
+    return Response(upstream.content, upstream.status_code, headers, media_type)
