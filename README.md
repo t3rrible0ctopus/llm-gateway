@@ -10,6 +10,7 @@ client → gateway (:8000) → primary (:9000, fake provider by default)
 
 ## Features
 
+- Per-team API keys and token bucket rate limits in Redis
 - OpenAI-style `/v1/chat/completions`, with and without streaming
 - Fallback on connection errors, timeouts, 429 and 5xx
 - Circuit breaker per provider: opens after 3 failures in a row, sends a test request after 30 s
@@ -19,13 +20,14 @@ client → gateway (:8000) → primary (:9000, fake provider by default)
 
 ## Setup (Windows PowerShell)
 
-Needs Python 3.10+ and [Ollama](https://ollama.com).
+Needs Python 3.10+ [Ollama](https://ollama.com) and Docker.
 
 ```powershell
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ollama pull qwen2.5:7b
+docker run -d --name gateway-redis -p 6379:6379 redis:7
 ```
 
 ## Run
@@ -41,7 +43,7 @@ Send a request from a third:
 
 ```powershell
 $body = '{"model":"qwen2.5:7b","messages":[{"role":"user","content":"hi"}]}'
-irm http://localhost:8000/v1/chat/completions -Method Post -ContentType application/json -Body $body
+irm http://localhost:8000/v1/chat/completions -Method Post -ContentType application/json -Body $body -Headers @{Authorization='Bearer sk-alpha-local'}
 ```
 
 The fake primary answers. To get a real reply from Ollama, make the primary fail as shown below.
@@ -67,17 +69,20 @@ Each call replaces all settings. Send `{}` to reset.
 |---|---|
 | `UPSTREAM_URL` (primary) | `http://localhost:9000` |
 | `BACKUP_URL` | `http://localhost:11434` |
+| `REDIS_URL` | `redis://localhost:6379` |
+
+Teams, demo keys and limits are in `app/config.py`.
 
 ## Limitations
 
-- No authentication yet, so run it locally only
+- Demo API keys are hardcoded, so run it locally only
 - Breaker state is in memory and resets on restart
 - Both providers receive the same request body, including the model name
 - No failover once a stream has started
 
 ## Planned
 
-- [ ] Per-team API keys, rate limits and budgets (Redis)
+- [ ] Per-team budgets
 - [ ] OpenAI and Anthropic adapters
 - [ ] Metrics with OpenTelemetry, Prometheus and Grafana
 - [ ] Automated tests and load test results

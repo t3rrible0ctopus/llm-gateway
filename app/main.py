@@ -1,9 +1,12 @@
+import os
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
+from redis.asyncio import Redis
 
+from .limits import check_limit
 from .router import BREAKERS, send_with_fallback
 
 
@@ -14,13 +17,16 @@ async def lifespan(app: FastAPI):
     timeout = httpx.Timeout(connect=3, read=120, write=10, pool=5)
     async with httpx.AsyncClient(timeout=timeout) as client:
         app.state.client = client
+        url = os.getenv("REDIS_URL", "redis://localhost:6379")
+        app.state.redis = Redis.from_url(url, socket_timeout=1)
         yield
+        await app.state.redis.aclose()
 
 
 app = FastAPI(lifespan=lifespan)
 
 
-@app.post("/v1/chat/completions")
+@app.post("/v1/chat/completions", dependencies=[Depends(check_limit)])
 async def chat(request: Request):
     try:
         body = await request.json()
