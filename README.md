@@ -1,0 +1,83 @@
+# LLM Gateway with Smart Fallbacks
+
+A small FastAPI proxy that sits between your app and LLM providers. If the primary provider fails, requests go to a backup.
+
+```
+client → gateway (:8000) → primary (:9000, fake provider by default)
+                             ↓ on failure
+                           backup  (:11434, Ollama)
+```
+
+## Features
+
+- OpenAI-style `/v1/chat/completions`, with and without streaming
+- Fallback on connection errors, timeouts, 429 and 5xx
+- Circuit breaker per provider: opens after 3 failures in a row, sends a test request after 30 s
+- Broken or cut-off streams count as failures and end with an error event
+- `x-provider` response header shows who answered
+- Fake provider that injects delays, errors and mid-stream crashes
+
+## Setup (Windows PowerShell)
+
+Needs Python 3.10+ and [Ollama](https://ollama.com).
+
+```powershell
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+ollama pull qwen2.5:7b
+```
+
+## Run
+
+Use one terminal each, with the virtual environment activated:
+
+```powershell
+uvicorn fake_provider.main:app --port 9000   # terminal 1
+uvicorn app.main:app --reload                # terminal 2
+```
+
+Send a request from a third:
+
+```powershell
+$body = '{"model":"qwen2.5:7b","messages":[{"role":"user","content":"hi"}]}'
+irm http://localhost:8000/v1/chat/completions -Method Post -ContentType application/json -Body $body
+```
+
+The fake primary answers. To get a real reply from Ollama, make the primary fail as shown below.
+
+## Break things on purpose
+
+```powershell
+irm http://localhost:9000/config -Method Post -ContentType application/json -Body '{"error_rate":1,"error_status":429}'
+```
+
+| Setting | Effect |
+|---|---|
+| `delay` | Seconds to wait before replying |
+| `error_rate` | Share of requests that fail, from 0 to 1 |
+| `error_status` | Status code for failures |
+| `die_after` | Crash a stream after this many words |
+
+Each call replaces all settings. Send `{}` to reset.
+
+## Configuration
+
+| Variable | Default |
+|---|---|
+| `UPSTREAM_URL` (primary) | `http://localhost:9000` |
+| `BACKUP_URL` | `http://localhost:11434` |
+
+## Limitations
+
+- No authentication yet, so run it locally only
+- Breaker state is in memory and resets on restart
+- Both providers receive the same request body, including the model name
+- No failover once a stream has started
+
+## Planned
+
+- [ ] Per-team API keys, rate limits and budgets (Redis)
+- [ ] OpenAI and Anthropic adapters
+- [ ] Metrics with OpenTelemetry, Prometheus and Grafana
+- [ ] Automated tests and load test results
