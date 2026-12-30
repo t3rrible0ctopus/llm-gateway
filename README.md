@@ -29,7 +29,7 @@ py -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ollama pull qwen2.5:7b
-docker run -d --name gateway-redis -p 6379:6379 redis:7
+docker compose up -d   # Redis, Prometheus, Grafana
 ```
 
 ## Run
@@ -49,6 +49,10 @@ irm http://localhost:8000/v1/chat/completions -Method Post -ContentType applicat
 ```
 
 The fake primary answers. To get a real reply from Ollama, make the primary fail as shown below.
+
+## Dashboard
+
+Open http://localhost:3000 (login `admin` / `admin`), then Dashboards → LLM Gateway.
 
 ## Break things on purpose
 
@@ -88,5 +92,5 @@ Teams, demo keys and limits are in `app/config.py`.
 ## Planned
 
 - [ ] OpenAI and Anthropic adapters
-- [ ] Grafana dashboard and OpenTelemetry tracing
+- [ ] OpenTelemetry tracing
 - [ ] Automated tests and load test results
