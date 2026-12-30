@@ -18,6 +18,7 @@ class Faults(BaseModel):
 
 faults = Faults()
 WORDS = ["Hello", " from", " the", " fake", " provider", "."]
+USAGE = {"prompt_tokens": 9, "completion_tokens": 6, "total_tokens": 15}
 
 
 @app.post("/config")
@@ -39,7 +40,7 @@ async def chat(request: Request):
 
     if not body.get("stream"):
         message = {"role": "assistant", "content": "".join(WORDS)}
-        return {"choices": [{"index": 0, "message": message, "finish_reason": "stop"}]}
+        return {"choices": [{"index": 0, "message": message, "finish_reason": "stop"}], "usage": USAGE}
 
     async def events():
         for i, word in enumerate(WORDS):
@@ -48,6 +49,7 @@ async def chat(request: Request):
             chunk = {"choices": [{"index": 0, "delta": {"content": word}}]}
             yield f"data: {json.dumps(chunk)}\n\n"
             await asyncio.sleep(0.05)
+        yield f"data: {json.dumps({'choices': [], 'usage': USAGE})}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream")

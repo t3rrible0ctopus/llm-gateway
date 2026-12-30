@@ -11,6 +11,8 @@ client → gateway (:8000) → primary (:9000, fake provider by default)
 ## Features
 
 - Per-team API keys and token bucket rate limits in Redis
+- Daily token budgets: reserve an estimate, then settle with real usage
+- Prometheus metrics at `/metrics`: requests, latency, failures, rejections, tokens, circuit state
 - OpenAI-style `/v1/chat/completions`, with and without streaming
 - Fallback on connection errors, timeouts, 429 and 5xx
 - Circuit breaker per provider: opens after 3 failures in a row, sends a test request after 30 s
@@ -79,10 +81,12 @@ Teams, demo keys and limits are in `app/config.py`.
 - Breaker state is in memory and resets on restart
 - Both providers receive the same request body, including the model name
 - No failover once a stream has started
+- Token estimates are rough; replies are capped at 512 tokens unless `max_tokens` is set
+- Interrupted streams are charged the full estimate
+- `/metrics` needs no API key
 
 ## Planned
 
-- [ ] Per-team budgets
 - [ ] OpenAI and Anthropic adapters
-- [ ] Metrics with OpenTelemetry, Prometheus and Grafana
+- [ ] Grafana dashboard and OpenTelemetry tracing
 - [ ] Automated tests and load test results

@@ -2,6 +2,7 @@ from fastapi import Header, HTTPException, Request
 from redis.exceptions import RedisError
 
 from .config import TEAMS
+from .metrics import REJECTED
 
 # Runs inside Redis as one atomic step, so two requests can't take the same token.
 TOKEN_BUCKET = """
@@ -31,6 +32,7 @@ return {allowed, wait}
 async def check_limit(request: Request, authorization: str = Header("")):
     team = TEAMS.get(authorization.removeprefix("Bearer "))
     if team is None:
+        REJECTED.labels("auth").inc()
         raise HTTPException(401, "missing or invalid API key")
 
     try:
@@ -42,4 +44,6 @@ async def check_limit(request: Request, authorization: str = Header("")):
         raise HTTPException(503, "rate limiter unavailable")
 
     if not allowed:
+        REJECTED.labels("rate_limit").inc()
         raise HTTPException(429, "rate limit exceeded", {"Retry-After": str(wait)})
+    return team

@@ -4,6 +4,7 @@ import os
 import httpx
 
 from .breaker import Breaker
+from .metrics import CIRCUIT_OPEN, FAILURES
 
 log = logging.getLogger("uvicorn.error")
 
@@ -15,6 +16,9 @@ PROVIDERS = [
 
 # One breaker per provider. Kept in memory, so a restart resets them.
 BREAKERS = {name: Breaker() for name, _ in PROVIDERS}
+for _name, _breaker in BREAKERS.items():
+    # read at scrape time, so it is always current
+    CIRCUIT_OPEN.labels(_name).set_function(lambda b=_breaker: int(b.opened_at is not None))
 
 
 def should_fall_back(status: int) -> bool:
@@ -29,6 +33,7 @@ async def send_with_fallback(client: httpx.AsyncClient, body: dict):
         breaker = BREAKERS[name]
         if not breaker.allow():
             log.warning("%s skipped: circuit open", name)
+            FAILURES.labels(name, "circuit_open").inc()
             continue
         req = client.build_request("POST", f"{url}/v1/chat/completions", json=body)
         try:
@@ -43,6 +48,7 @@ async def send_with_fallback(client: httpx.AsyncClient, body: dict):
         except httpx.RequestError as e:  # refused, timed out, dropped
             log.warning("%s failed: %s", name, type(e).__name__)
             breaker.failure()
+            FAILURES.labels(name, type(e).__name__).inc()
             continue
         except BaseException:  # e.g. the request was cancelled
             breaker.probing = False  # don't leave the test slot stuck
@@ -55,6 +61,7 @@ async def send_with_fallback(client: httpx.AsyncClient, body: dict):
             return name, res
         log.warning("%s returned %s", name, res.status_code)
         breaker.failure()
+        FAILURES.labels(name, str(res.status_code)).inc()
         last = (name, res)
 
     return last  # None if nothing replied or all were skipped
