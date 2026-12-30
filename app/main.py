@@ -6,10 +6,11 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from starlette.background import BackgroundTask
 from redis.asyncio import Redis
 
-from .budgets import estimate_tokens, read_usage, reserve, settle
-from .limits import check_limit
+from .budgets import estimate_tokens, read_usage, settle
+from .limits import admit, check_key
 from .metrics import LATENCY, REQUESTS, TOKENS
 from .router import BREAKERS, send_with_fallback
 
@@ -43,7 +44,7 @@ def metrics():
 
 
 @app.post("/v1/chat/completions")
-async def chat(request: Request, team: dict = Depends(check_limit)):
+async def chat(request: Request, team: dict = Depends(check_key)):
     try:
         body = await request.json()
     except ValueError:
@@ -55,7 +56,7 @@ async def chat(request: Request, team: dict = Depends(check_limit)):
     if body.get("stream"):
         body["stream_options"] = {"include_usage": True}  # usage in the last chunk
     redis = request.app.state.redis
-    key, left = await reserve(redis, team, estimate)
+    key, left = await admit(redis, team, estimate)
 
     start = time.perf_counter()
     result = await send_with_fallback(request.app.state.client, body)
@@ -97,5 +98,7 @@ async def chat(request: Request, team: dict = Depends(check_limit)):
 
     actual = read_usage(upstream.content) if upstream.status_code == 200 else 0
     record(team, name, upstream.status_code, start, actual)
-    await settle(redis, key, estimate, actual)
-    return Response(upstream.content, upstream.status_code, headers, media_type)
+    return Response(
+        upstream.content, upstream.status_code, headers, media_type,
+        background=BackgroundTask(settle, redis, key, estimate, actual),  # after sending
+    )

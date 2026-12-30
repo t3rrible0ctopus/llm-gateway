@@ -1,25 +1,11 @@
 import json
 import logging
-from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from redis.exceptions import RedisError
 
-from .metrics import REJECTED
-
 log = logging.getLogger("uvicorn.error")
 DEFAULT_MAX_TOKENS = 512
-
-# Check and add in one atomic step. Returns tokens left, or -1 if it won't fit.
-RESERVE = """
-local used = tonumber(redis.call('GET', KEYS[1]) or '0')
-local estimate, budget = tonumber(ARGV[1]), tonumber(ARGV[2])
-if used + estimate > budget then return -1 end
-redis.call('INCRBY', KEYS[1], estimate)
-redis.call('EXPIRE', KEYS[1], 172800)
-return budget - used - estimate
-"""
-
 
 def estimate_tokens(body: dict) -> int:
     """Rough upper guess. Also caps the output so the guess means something."""
@@ -30,19 +16,6 @@ def estimate_tokens(body: dict) -> int:
     body.pop("n", None)  # several answers per call would multiply the cost
     prompt = len(json.dumps(body.get("messages", []))) // 4  # ~4 chars per token
     return prompt + limit
-
-
-async def reserve(redis, team: dict, estimate: int):
-    day = datetime.now(timezone.utc).date()  # budgets reset at 00:00 UTC
-    key = f"usage:{team['name']}:{day}"
-    try:
-        left = await redis.eval(RESERVE, 1, key, estimate, team["daily_tokens"])
-    except RedisError:
-        raise HTTPException(503, "budget store unavailable")
-    if left < 0:
-        REJECTED.labels("budget").inc()
-        raise HTTPException(429, "daily token budget exceeded")
-    return key, left
 
 
 async def settle(redis, key: str, estimate: int, actual: int | None):
