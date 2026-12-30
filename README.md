@@ -8,6 +8,20 @@ client → gateway (:8000) → primary (:9000, fake provider by default)
                            backup  (:11434, Ollama)
 ```
 
+## Load test results
+
+Measured on one Windows laptop, with the gateway, fake providers and load generator sharing its CPU and Redis in Docker. 1,000 requests per run; values are from two runs.
+
+| Users | Direct p50 | Gateway p50 | Gateway p95 | Gateway req/s |
+|---|---|---|---|---|
+| 1 | 5 ms | 18 ms | 24–28 ms | 49–53 |
+| 10 | 35–42 ms | 104–126 ms | 179–238 ms | 70–89 |
+| 50 | 363–366 ms | 698–783 ms | 1.7–1.9 s | 54–60 |
+
+**With the primary provider failing every request, 100% of requests still succeeded** through the backup (10 users, both runs).
+
+These use an instant fake provider and non-streaming requests, so they show gateway overhead, not model speed. Run `python loadtest/run.py` to reproduce; it needs a second fake on port 9001 set as `BACKUP_URL`.
+
 ## Features
 
 - Per-team API keys and token bucket rate limits in Redis
@@ -93,4 +107,5 @@ Teams, demo keys and limits are in `app/config.py`.
 
 - [ ] OpenAI and Anthropic adapters
 - [ ] OpenTelemetry tracing
-- [ ] Automated tests and load test results
+- [ ] Automated tests
+- [ ] Lower gateway overhead
